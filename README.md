@@ -107,7 +107,7 @@ docker-compose up -d --build
 - `deploy/copy-blog-certs.sh`: `/etc/letsencrypt/live/byeoung.dev/`의 `fullchain.pem`, `privkey.pem`을 `cp -L`로 `apps/blog/nginx/ssl/`에 복사한 뒤 `ubuntu:ubuntu`로 소유권을 맞추고 개인키는 `chmod 600`
 - `post/start-blog-nginx.sh`: 갱신 후 `docker start blog-nginx`
 
-갱신 확인은 `sudo certbot renew --dry-run`입니다.
+갱신 확인은 점검 시간에 `sudo certbot renew --dry-run`으로 합니다. pre/post 훅이 실행되어 `blog-nginx`가 잠시 멈춥니다. dry-run은 deploy 훅을 실행하지 않습니다. 복사 결과까지 보려면 `sudo certbot renew --dry-run --run-deploy-hooks`를 사용하며, 이 옵션은 현재 발급된 인증서를 다시 복사합니다.
 
 ## 🔧 유용한 명령어
 
