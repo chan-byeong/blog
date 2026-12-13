@@ -55,30 +55,57 @@ fi
 
 echo -e "${GREEN}✅ SSL certificate generated successfully!${NC}"
 
-# 인증서 복사
+# 인증서 복사 (live/ 아래 pem은 심볼릭 링크라 -L로 실파일을 복사)
 echo -e "${YELLOW}📋 Copying SSL certificates...${NC}"
-cp /etc/letsencrypt/live/$DOMAIN/fullchain.pem $SSL_DIR/
-cp /etc/letsencrypt/live/$DOMAIN/privkey.pem $SSL_DIR/
+cp -L /etc/letsencrypt/live/$DOMAIN/fullchain.pem $SSL_DIR/
+cp -L /etc/letsencrypt/live/$DOMAIN/privkey.pem $SSL_DIR/
 
 # 권한 설정
 chown -R ubuntu:ubuntu $SSL_DIR
-chmod 644 $SSL_DIR/*.pem
+chmod 644 $SSL_DIR/fullchain.pem
+chmod 600 $SSL_DIR/privkey.pem
 
 echo -e "${GREEN}✅ SSL certificates copied to $SSL_DIR${NC}"
 
 # 자동 갱신 설정
-echo -e "${YELLOW}⏰ Setting up automatic renewal...${NC}"
+# certbot 패키지의 certbot.timer가 renew를 실행한다.
+# standalone 갱신은 blog-nginx가 80포트를 잡고 있으면 실패하므로
+# pre에서 컨테이너를 멈추고, deploy에서 인증서를 복사한 뒤, post에서 다시 시작한다.
+echo -e "${YELLOW}⏰ Setting up automatic renewal hooks...${NC}"
 
-# Cron 작업 생성
-CRON_JOB="0 3 1 * * certbot renew --quiet --deploy-hook 'cp /etc/letsencrypt/live/$DOMAIN/fullchain.pem $SSL_DIR/ && cp /etc/letsencrypt/live/$DOMAIN/privkey.pem $SSL_DIR/ && cd $APP_DIR && docker-compose restart nginx'"
+HOOK_DIR="/etc/letsencrypt/renewal-hooks"
+mkdir -p "$HOOK_DIR/pre" "$HOOK_DIR/deploy" "$HOOK_DIR/post"
 
-# 기존 cron 작업 확인
-if ! crontab -l 2>/dev/null | grep -q "certbot renew"; then
-    (crontab -l 2>/dev/null; echo "$CRON_JOB") | crontab -
-    echo -e "${GREEN}✅ Automatic renewal configured!${NC}"
-else
-    echo -e "${YELLOW}⚠️  Automatic renewal is already configured!${NC}"
-fi
+cat > "$HOOK_DIR/pre/stop-blog-nginx.sh" << 'EOF'
+#!/bin/bash
+# standalone 갱신이 80포트를 쓰도록 blog-nginx를 멈춘다.
+docker stop blog-nginx
+EOF
+
+cat > "$HOOK_DIR/deploy/copy-blog-certs.sh" << EOF
+#!/bin/bash
+# 갱신된 인증서를 nginx가 읽는 경로로 복사한다.
+set -e
+cp -L /etc/letsencrypt/live/${DOMAIN}/fullchain.pem ${SSL_DIR}/
+cp -L /etc/letsencrypt/live/${DOMAIN}/privkey.pem ${SSL_DIR}/
+chown ubuntu:ubuntu ${SSL_DIR}/fullchain.pem ${SSL_DIR}/privkey.pem
+chmod 600 ${SSL_DIR}/privkey.pem
+EOF
+
+cat > "$HOOK_DIR/post/start-blog-nginx.sh" << 'EOF'
+#!/bin/bash
+# 갱신이 끝나면 blog-nginx를 다시 시작한다.
+docker start blog-nginx
+EOF
+
+chmod 755 \
+    "$HOOK_DIR/pre/stop-blog-nginx.sh" \
+    "$HOOK_DIR/deploy/copy-blog-certs.sh" \
+    "$HOOK_DIR/post/start-blog-nginx.sh"
+
+systemctl enable --now certbot.timer
+
+echo -e "${GREEN}✅ Automatic renewal configured (certbot.timer)!${NC}"
 
 # 인증서 정보 출력
 echo -e "${YELLOW}📊 Certificate information:${NC}"
@@ -93,5 +120,5 @@ echo -e "${GREEN}✨ SSL setup completed successfully!${NC}"
 echo -e "${YELLOW}📝 Certificate locations:${NC}"
 echo -e "  - Fullchain: $SSL_DIR/fullchain.pem"
 echo -e "  - Private Key: $SSL_DIR/privkey.pem"
-echo -e "${YELLOW}🔄 Auto-renewal: Configured (runs monthly on 1st at 3 AM)${NC}"
+echo -e "${YELLOW}🔄 Auto-renewal: certbot.timer + /etc/letsencrypt/renewal-hooks (pre/deploy/post)${NC}"
 echo -e "${YELLOW}🔍 Test renewal: sudo certbot renew --dry-run${NC}"

@@ -38,7 +38,7 @@ blog/
 
 - **멀티 스테이지 빌드**: 최종 이미지 ~150MB
 - **Nginx 리버스 프록시**: 보안 및 성능 최적화
-- **SSL/TLS**: Let's Encrypt 자동 인증서
+- **SSL/TLS**: Let's Encrypt 인증서. 갱신은 `certbot.timer`와 renewal hook
 - **헬스체크**: 자동 컨테이너 모니터링
 
 ### Monorepo 구조
@@ -100,6 +100,14 @@ sudo bash apps/blog/scripts/ssl-setup.sh
 cd ~/blog
 docker-compose up -d --build
 ```
+
+인증서 발급은 `certbot certonly --standalone`이고, 갱신은 certbot 패키지의 `certbot.timer`가 담당합니다. `blog-nginx`가 80포트를 잡고 있으면 standalone 갱신이 실패하므로, `ssl-setup.sh`가 `/etc/letsencrypt/renewal-hooks/`에 훅을 설치합니다.
+
+- `pre/stop-blog-nginx.sh`: 갱신 전 `docker stop blog-nginx`
+- `deploy/copy-blog-certs.sh`: `/etc/letsencrypt/live/byeoung.dev/`의 `fullchain.pem`, `privkey.pem`을 `cp -L`로 `apps/blog/nginx/ssl/`에 복사한 뒤 `ubuntu:ubuntu`로 소유권을 맞추고 개인키는 `chmod 600`
+- `post/start-blog-nginx.sh`: 갱신 후 `docker start blog-nginx`
+
+갱신 확인은 점검 시간에 `sudo certbot renew --dry-run`으로 합니다. pre/post 훅이 실행되어 `blog-nginx`가 잠시 멈춥니다. dry-run은 deploy 훅을 실행하지 않습니다. 복사 결과까지 보려면 `sudo certbot renew --dry-run --run-deploy-hooks`를 사용하며, 이 옵션은 현재 발급된 인증서를 다시 복사합니다.
 
 ## 🔧 유용한 명령어
 
